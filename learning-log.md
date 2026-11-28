@@ -1,0 +1,1 @@
+day1 - created AWS account, IAM user for CLI, repo.
