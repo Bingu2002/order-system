@@ -1,1 +1,2 @@
 day1 - created AWS account, IAM user for CLI, repo.
+installed AWS CLI and tested it with aws sts get-caller-identity; set up backend packages with type=module (ES modules); wrote products.js and validate.js (validateOrder collects all input errors); stock checks go in the worker, not the API.
