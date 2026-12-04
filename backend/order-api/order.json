@@ -1,0 +1,6 @@
+{
+  "customerName": "Sam",
+  "items": [
+    { "productId": "P100", "quantity": 1 }
+  ]
+}
