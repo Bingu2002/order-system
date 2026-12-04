@@ -1,6 +1,4 @@
-import { products } from "./products.js";
-
-export function validateOrder(body) {
+export function validateOrder(body,products) {
   const errors = [];
 
   // 1. The body must exist and be an object
