@@ -34,3 +34,7 @@ export function getOrder(orderId) {
 export function listOrders() {
   return request("/orders");
 }
+// GET /health (used by the sidebar's "API online" light)
+export function getHealth() {
+  return request("/health");
+}
