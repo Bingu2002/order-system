@@ -1,161 +1,426 @@
-# Cloud-Based Order Processing and Tracking System
+# 🛒 Order Tracker: Cloud-Based Order Processing System
 
-## About the Project
+**A serverless, event-driven order system on AWS.** Customers place orders through a React dashboard. The API accepts them instantly, a queue absorbs the load, and a background worker checks stock and payment and decides each order's fate. Every step is visible live.
 
-This project is a web-based order management system. Customers can create orders, follow the order progress, and download a PDF receipt after the order has been completed. An operator can also view and manage orders from the dashboard.
+[![CI](https://github.com/Bingu2002/order-system/actions/workflows/ci.yml/badge.svg)](https://github.com/Bingu2002/order-system/actions/workflows/ci.yml)
+[![Deploy frontend](https://github.com/Bingu2002/order-system/actions/workflows/deploy.yml/badge.svg)](https://github.com/Bingu2002/order-system/actions/workflows/deploy.yml)
+![AWS](https://img.shields.io/badge/AWS-Lambda%20%7C%20SQS%20%7C%20DynamoDB-FF9900?logo=amazonwebservices&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
+![Kubernetes](https://img.shields.io/badge/Kubernetes-minikube-326CE5?logo=kubernetes&logoColor=white)
+![React](https://img.shields.io/badge/React-Vite-61DAFB?logo=react&logoColor=black)
 
-The system uses a React frontend and a Node.js backend. It is designed around AWS services such as Lambda, DynamoDB, and SQS. Docker Compose and a local AWS simulator (Moto) are included so the project can also be run on a computer without deploying it to AWS.
+### 🔗 [Live demo → bingu2002.github.io/order-system](https://bingu2002.github.io/order-system/)
 
-## Main Features
+Click **Order desk → Multi-item cart** and watch the order travel through the queue and the worker, then download its receipt as a PDF.
 
-- Create an order with a customer name and one or more products.
-- Choose a simulated payment result (approved or declined).
-- View the order status as it moves through the system.
-- See order totals, status information, and recent activity.
-- Search and filter the order list.
-- View orders on an operator pipeline board.
-- Download a PDF receipt when an order reaches a final status (Confirmed or Rejected).
-- Demonstrate processing failures, retries, and the dead-letter queue.
+![Order desk: build an order, watch its journey, get a stamped receipt](docs/screenshots/order-desk.png)
 
-> **Note:** Payments and stock checks are simulated. This project does not charge a real payment card or connect to a real payment provider.
+---
 
-## Dashboard Tabs
+## 📌 Contents
 
-The frontend has four main tabs:
+- [The problem](#-the-problem)
+- [Features](#-features)
+- [Architecture](#%EF%B8%8F-architecture)
+- [Order lifecycle](#-order-lifecycle)
+- [Run it three ways](#-run-it-three-ways)
+- [CI/CD](#-cicd)
+- [Results](#-results)
+- [API](#-api)
+- [Reliability decisions](#%EF%B8%8F-reliability-decisions)
+- [Project structure](#-project-structure)
+- [Configuration and security](#-configuration-and-security)
+- [Deploying to AWS](#%EF%B8%8F-deploying-to-aws)
+- [Testing](#-testing)
+- [Cost](#-cost)
+- [Limitations and next steps](#-limitations-and-next-steps)
 
-1. **Overview** – Shows order statistics, a status summary, recent activity, and a short list of orders.
-2. **Order desk** – Allows the user to create an order and follow its progress. The order details and receipt are shown here.
-3. **Pipeline board** – Shows orders as they move through the processing stages for the operator.
-4. **All orders** – Displays the order list, with options to search and filter orders.
+---
 
-## How Order Processing Works
+## 🎯 The problem
 
-1. A customer creates an order in the React frontend.
-2. The Order API checks the customer details, products, and quantities.
-3. The API calculates the total using the product prices stored on the server.
-4. The order is saved in the DynamoDB `Orders` table with the status `RECEIVED`.
-5. A message containing the order ID is sent to the SQS processing queue.
-6. The Order Worker reads the message and changes the order status to `PROCESSING`.
-7. The worker checks product stock and the simulated payment result.
-8. The order is updated to `CONFIRMED` or `REJECTED`.
-9. The frontend displays the final result and enables the PDF receipt download.
+An online shop needs to **accept orders quickly**, **record them reliably**, **process them in the background**, **track every order's status**, and **survive temporary failures without losing a single order**.
 
-If processing fails, the queue retries the message. After five failed attempts, the message is moved to the dead-letter queue (DLQ) for inspection.
+Processing an order inside the web request makes customers wait, and one slow step blocks everything. This project separates *accepting* an order from *processing* it, with a queue in between.
 
-## Technologies Used
+---
 
-| Technology | Purpose |
+## ✨ Features
+
+| | |
 |---|---|
-| React | Builds the user interface |
-| Vite | Runs and builds the frontend |
-| Node.js | Runs the backend services |
-| AWS Lambda | Runs the Order API and Order Worker in AWS |
-| Amazon DynamoDB | Stores orders and product information |
-| Amazon SQS | Sends orders to the background worker |
-| Amazon CloudWatch | Collects AWS logs and metrics |
-| Docker Compose | Starts the project services locally |
-| Moto | Provides local versions of AWS services for testing |
-| jsPDF | Creates downloadable PDF receipts |
+| ⚡ **Instant response** | The API saves the order and answers `202 Accepted` in milliseconds; processing happens in the background |
+| 📬 **Queue-based processing** | Amazon SQS sits between the API and the worker, so traffic spikes wait in the queue instead of failing |
+| 🔁 **Automatic retries + dead-letter queue** | A failing order is retried 5 times, then parked in a DLQ for inspection; nothing is silently lost |
+| 🛡️ **Duplicate-safe worker** | A conditional DynamoDB update means a message delivered twice is processed once |
+| 🧮 **Server-side pricing** | Totals are calculated from the server's own prices; whatever the browser sends is ignored |
+| 🗺️ **Live order journey** | An animated track shows each order moving Received → Processing → Confirmed / Rejected |
+| 🧾 **Stamped receipt + PDF** | Finished orders get a paper-style receipt with a Confirmed/Rejected stamp, downloadable as a PDF |
+| 🧑‍💼 **Operator dashboard** | KPIs, status charts, a live activity feed, a Kanban pipeline board and a searchable order table |
+| 🐳 **Runs anywhere** | The same code runs on AWS Lambda, in Docker Compose, and on Kubernetes |
+| ✅ **Tested on every push** | GitHub Actions runs unit tests, lint, a full Docker end-to-end test, then deploys the site |
 
-## Order Statuses
+<table>
+  <tr>
+    <td><img src="docs/screenshots/overview.png" alt="Overview tab with KPIs, charts and activity feed"></td>
+    <td><img src="docs/screenshots/pipeline-board.png" alt="Pipeline board with orders in each status column"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Overview</b>: KPIs, status mix, rejection reasons, live activity</td>
+    <td align="center"><b>Pipeline board</b>: every order as a card, moving column by column</td>
+  </tr>
+</table>
+
+---
+
+## 🏗️ Architecture
+
+```mermaid
+flowchart LR
+    U([👤 Customer / Operator]) --> FE[React dashboard<br/>GitHub Pages]
+    FE -->|HTTPS| APIGW[API Gateway<br/>HTTP API]
+    APIGW --> API[λ Order API]
+    API -->|save RECEIVED| DB[(DynamoDB<br/>Orders + Products)]
+    API -->|send message| Q[[SQS<br/>OrderProcessingQueue]]
+    Q -->|trigger, batch size 1| W[λ Order Worker]
+    W -->|check stock + payment<br/>set CONFIRMED / REJECTED| DB
+    Q -.->|after 5 failed attempts| DLQ[[SQS<br/>OrderProcessingDLQ]]
+    API & W -.-> CW[CloudWatch<br/>logs + metrics]
+```
+
+**Fast path (synchronous, what the customer waits for):**
+validate the input → calculate the total on the server → save the order as `RECEIVED` → send a message to SQS → return `202 Accepted`.
+
+**Background path (asynchronous):**
+the worker receives the message → claims the order (`RECEIVED` → `PROCESSING`) → checks stock and payment → sets `CONFIRMED` or `REJECTED` with a reason.
+
+### Tech stack
+
+| Layer | Technology |
+|---|---|
+| Frontend | React + Vite, jsPDF (receipts), hosted on GitHub Pages |
+| API | AWS API Gateway (HTTP API) + Lambda (Node.js) |
+| Processing | Amazon SQS + Lambda worker, with a dead-letter queue |
+| Data | Amazon DynamoDB (`Orders`, `Products`) |
+| Monitoring | Amazon CloudWatch (structured JSON logs) |
+| Security | IAM: one least-privilege role per Lambda |
+| Containers | Docker, Docker Compose, nginx |
+| Orchestration | Kubernetes (minikube) |
+| Local AWS | [moto](https://github.com/getmoto/moto) (free, open-source DynamoDB + SQS imitation) |
+| CI/CD | GitHub Actions |
+
+---
+
+## 🔄 Order lifecycle
+
+```mermaid
+stateDiagram-v2
+    [*] --> RECEIVED: API saves order
+    RECEIVED --> PROCESSING: worker claims it
+    PROCESSING --> CONFIRMED: stock ✓ payment ✓
+    PROCESSING --> REJECTED: out of stock / payment declined
+    RECEIVED --> FAILED_TO_QUEUE: SQS send failed
+    PROCESSING --> FAILED: 5 failed attempts → DLQ
+    CONFIRMED --> [*]
+    REJECTED --> [*]
+```
 
 | Status | Meaning |
 |---|---|
-| `RECEIVED` | The API accepted and saved the order. |
-| `PROCESSING` | The worker is checking the order. |
-| `CONFIRMED` | Stock is available and the simulated payment is approved. |
-| `REJECTED` | Stock is insufficient or the simulated payment is declined. |
-| `FAILED` | Order processing failed. |
-| `FAILED_TO_QUEUE` | The order was saved, but the API could not send it to the queue. |
+| `RECEIVED` | Accepted and stored by the API, waiting in the queue |
+| `PROCESSING` | The worker has claimed the order |
+| `CONFIRMED` | Stock and (simulated) payment checks passed |
+| `REJECTED` | Not enough stock, or (simulated) payment declined; the reason is saved |
+| `FAILED_TO_QUEUE` | Saved, but the queue message could not be sent |
+| `FAILED` | Processing failed after retries; see the DLQ |
 
-## Run the Project Locally
+---
 
-### Requirements
+## 🚀 Run it three ways
 
-- Docker Desktop (or Docker Engine) with Docker Compose
-- Git (optional, if you are cloning the project)
+The **same Lambda code** runs in all three. Only the surroundings change.
 
-### Start the application
+| | Where | Needs | Best for |
+|---|---|---|---|
+| **1. AWS** | The cloud | AWS account | The real, deployed system |
+| **2. Docker Compose** | Your laptop | Docker Desktop | Development and offline demos |
+| **3. Kubernetes** | Your laptop (minikube) | Docker + minikube + kubectl | Scaling and self-healing demos |
 
-1. Open a terminal in the main `order-system` project folder (the folder containing `docker-compose.yml`).
-2. Run:
+### 1️⃣ AWS (live)
 
-   ```bash
-   docker compose up --build
-   ```
+The backend runs on Lambda, SQS and DynamoDB; the frontend is on GitHub Pages. See [Deploying to AWS](#%EF%B8%8F-deploying-to-aws).
 
-3. Wait for the services to start.
-4. Open the frontend in your browser:
-
-   **http://localhost:5173**
-
-The local API is available at `http://localhost:3000`, and its health endpoint is `http://localhost:3000/health`. The local Moto AWS simulator uses port `5000`.
-
-### Stop the application
-
-Press `Ctrl + C` in the terminal, then run:
+To run only the frontend on your machine against the AWS API:
 
 ```bash
-docker compose down
+cd frontend
+npm install
+# frontend/.env  →  VITE_API_URL=https://<api-id>.execute-api.ap-southeast-2.amazonaws.com
+npm run dev
 ```
 
-The local data is removed when the containers are taken down. Orders created during a local run are for testing and demonstration.
-
-## Run Tests
-
-The backend contains Node.js tests for order validation, total calculation, API responses, and worker rules.
-
-To run the Order API tests:
+### 2️⃣ Docker Compose (no AWS account needed)
 
 ```bash
-cd backend/order-api
-npm test
+docker compose up --build        # start everything
+node scripts/smoke-test.mjs      # check every path works
+docker compose down              # stop (local data is wiped)
 ```
 
-To run the Order Worker tests:
+Open **http://localhost:5173**. Five containers start:
+
+| Container | What it does |
+|---|---|
+| `aws-local` | moto, imitating DynamoDB + SQS |
+| `setup` | Creates the tables, queues (with DLQ) and products, then exits |
+| `order-api` | The Order API Lambda code behind a small web server (`local-server.js`) |
+| `order-worker` | The Order Worker Lambda code reading the queue (`local-poller.js`) |
+| `frontend` | The dashboard, served by nginx, which also forwards `/api` to the API |
+
+`local-server.js` does API Gateway's job (HTTP request → Lambda event) and `local-poller.js` does the SQS trigger's job (message → Lambda event, delete on success, retry on failure). **The Lambda handlers themselves are unchanged.**
+
+Test the retry → dead-letter path safely: `FORCE_FAIL=true docker compose up` (PowerShell: `$env:FORCE_FAIL="true"; docker compose up`).
+
+### 3️⃣ Kubernetes (minikube)
 
 ```bash
-cd backend/order-worker
-npm test
+minikube start --kubernetes-version=v1.34.1
+minikube image build -t order-setup:local infra
+minikube image build -t order-api:local backend/order-api
+minikube image build -t order-worker:local backend/order-worker
+minikube image build -t frontend:local frontend
+kubectl apply -f k8s/
+kubectl port-forward -n order-system svc/frontend 8080:80   # → http://localhost:8080
 ```
 
-## Project Structure
+What Kubernetes adds:
 
-```text
-order-system/
-├── backend/
-│   ├── order-api/       # Creates and retrieves orders
-│   └── order-worker/    # Processes orders from the queue
-├── frontend/            # React dashboard and PDF receipt feature
-├── infra/               # Local AWS resource setup
-├── k8s/                 # Kubernetes configuration files
-├── scripts/             # Helper and test scripts
-├── docker-compose.yml   # Starts the local application
-├── learning-log.md      # Project learning notes
-└── README.md            # Project documentation
+- **2 API replicas** behind one Service, with readiness and liveness health checks
+- **Init containers** that wait until the queue exists before starting the API and worker
+- **A Job** that creates the tables and queues once
+- **ConfigMap + Secret** to keep settings out of the images
+- **Self-healing:** deleted or crashed pods are replaced automatically
+- **Scaling:** `kubectl scale deployment order-worker -n order-system --replicas=3`
+
+---
+
+## 🔧 CI/CD
+
+Two GitHub Actions workflows run on every push:
+
+```mermaid
+flowchart LR
+    P([git push]) --> CI & CD
+    subgraph CI [ci.yml: quality checks]
+        T[Backend unit tests<br/>29 tests] --> I
+        L[Frontend lint + build] --> I
+        I[Docker end-to-end:<br/>start stack + smoke test]
+    end
+    subgraph CD [deploy.yml: publish]
+        B[Build React app<br/>with the AWS API URL] --> GP[GitHub Pages]
+    end
 ```
 
-## API Endpoints
+- **`ci.yml`**: the integration job builds all images, starts the whole system with Docker Compose and runs the smoke test through the frontend container. A broken change shows a red ✗ before anyone sees it.
+- **`deploy.yml`**: builds the frontend with the API address stored as a repository variable (`VITE_API_URL`) and publishes it to GitHub Pages.
 
-| Method | Endpoint | Description |
+---
+
+## 📊 Results
+
+**Scaling the worker on Kubernetes**: 20 orders, each with a 1-second simulated processing delay:
+
+| Worker replicas | Time for 20 orders |
+|---|---|
+| 1 | **22.8 s** |
+| 3 | **9.2 s** (≈ 2.5× faster) |
+
+No code changed: one `kubectl scale` command, and the three workers shared the queue automatically, because SQS gives each message to only one worker. That's the payoff of putting a queue between the API and the worker. (The speed-up was a little under 3× because the two new workers were still starting when the test began.)
+
+**Self-healing:** deleting all worker pods mid-run → Kubernetes recreated them within seconds, and no orders were lost, because each message stays in SQS until it's processed.
+
+**End-to-end smoke test**, run in CI, Docker Compose and Kubernetes:
+
+```
+PASS  API is healthy
+PASS  Normal order is CONFIRMED  (Stock available and payment approved)
+PASS  Total is calculated by the server  (total 4200)
+PASS  Out-of-stock order is REJECTED  (Insufficient stock for P103: needed 3, available 2)
+PASS  Invalid order gets 400  (customerName is required; items[0].quantity must be an integer from 1 to 10)
+PASS  Order list works
+```
+
+---
+
+## 📡 API
+
+| Method and path | Purpose | Result |
 |---|---|---|
-| `POST` | `/orders` | Creates and queues a new order |
-| `GET` | `/orders` | Returns a list of recent orders |
-| `GET` | `/orders/{orderId}` | Returns details of one order |
-| `GET` | `/health` | Checks whether the API is running |
+| `POST /orders` | Create an order and queue it | `202` with `orderId` |
+| `GET /orders/{orderId}` | Get one order | `200`, or `404` if unknown |
+| `GET /orders` | List recent orders (operator view) | `200` |
+| `GET /health` | Availability check | `200` |
 
-## Important Notes
+<details>
+<summary><b>Example request and response</b></summary>
 
-- The order total is calculated by the backend. A total entered or changed in the browser is not trusted.
-- The PDF receipt download becomes available only after the order has a final status (`CONFIRMED` or `REJECTED`).
-- The payment and inventory checks are examples for demonstration, not real transactions.
-- The local setup uses simulated AWS services. It does not deploy resources to an AWS account.
-- Do not add real AWS access keys or other secret values to the source code or repository.
+```json
+POST /orders
+{
+  "customerName": "Nimali Perera",
+  "items": [
+    { "productId": "P100", "quantity": 2 },
+    { "productId": "P101", "quantity": 3 }
+  ],
+  "paymentMode": "SIMULATED_APPROVED"
+}
+```
 
-## Possible Future Improvements
+```json
+202 Accepted
+{
+  "orderId": "ord_<generated id>",
+  "status": "RECEIVED",
+  "message": "Order accepted for processing."
+}
+```
 
-- Add customer accounts and order history.
-- Send email or SMS updates when an order status changes.
-- Connect a real payment provider in a secure way.
-- Improve order searching for larger amounts of data.
-- Add automated deployment and monitoring features.
+</details>
+
+<details>
+<summary><b>Products (simulated catalogue)</b></summary>
+
+| ID | Product | Price (LKR) | Stock |
+|---|---|---|---|
+| P100 | Notebook | 1,500 | 8 |
+| P101 | Pen Pack | 400 | 120 |
+| P102 | Backpack | 6,500 | 15 |
+| P103 | Desk Lamp | 3,200 | 2 (handy for testing "out of stock") |
+
+</details>
+
+---
+
+## 🛡️ Reliability decisions
+
+- **Retries and DLQ:** a message that fails 5 times moves to `OrderProcessingDLQ` for inspection, instead of retrying forever or disappearing.
+- **Visibility timeout:** at least 6× the worker Lambda timeout, so a slow message isn't handed to a second worker while the first is still working on it.
+- **Idempotency:** SQS delivers *at least once*, so the worker claims an order with a conditional DynamoDB update (`RECEIVED` → `PROCESSING`). A duplicate message finds the order already claimed and does nothing.
+- **Dual-write gap:** if the DynamoDB write succeeds but the SQS send fails, the order is marked `FAILED_TO_QUEUE` and can be retried, so it's never stuck invisibly.
+- **Graceful shutdown (containers):** on `SIGTERM`, the local worker finishes its current order before exiting, so scaling down or redeploying doesn't drop work.
+
+---
+
+## 📁 Project structure
+
+```
+order-system/
+├─ frontend/                 React + Vite dashboard (+ Dockerfile, nginx.conf)
+├─ backend/
+│   ├─ order-api/            Create and read orders (Lambda) + local-server.js for containers
+│   └─ order-worker/         Process orders from SQS (Lambda) + local-poller.js for containers
+├─ infra/                    Creates tables, queues and products in the local fake AWS
+├─ k8s/                      Kubernetes manifests (namespace, config, deployments, services, job)
+├─ scripts/
+│   ├─ smoke-test.mjs        End-to-end check of every order path
+│   └─ send-orders.mjs       Load test for the scaling demo
+├─ docs/screenshots/         Images used in this README
+├─ .github/workflows/
+│   ├─ ci.yml                Tests, lint, Docker end-to-end test
+│   └─ deploy.yml            Publishes the frontend to GitHub Pages
+├─ docker-compose.yml        The whole system on one machine
+├─ learning-log.md
+└─ README.md
+```
+
+---
+
+## 🔐 Configuration and security
+
+Variable **names** only. Values are never committed.
+
+| Variable | Used by | Purpose |
+|---|---|---|
+| `ORDERS_TABLE` | Order API, Worker | DynamoDB orders table name |
+| `PRODUCTS_TABLE` | Order API, Worker | DynamoDB products table name |
+| `QUEUE_URL` | Order API | SQS queue URL |
+| `VITE_API_URL` | Frontend | API Gateway base URL (a GitHub Actions variable for deployment) |
+
+- Each Lambda has its **own execution role** with only the permissions it needs (specific table and queue ARNs).
+- **No AWS keys** in the source code, the frontend or this repository. The keys in the Docker and Kubernetes files (`test` / `test`) are fake values that only the local moto service accepts.
+- CORS on API Gateway is set for the dashboard's origins (GitHub Pages, plus localhost for development).
+- Logs contain order IDs and status changes, not secrets or unnecessary personal data.
+
+---
+
+## ☁️ Deploying to AWS
+
+**Backend** (region `ap-southeast-2`):
+
+1. Create the `Orders` and `Products` DynamoDB tables (partition keys `orderId` and `productId`).
+2. Create `OrderProcessingDLQ`, then `OrderProcessingQueue` with the DLQ attached (max receives = 5).
+3. Create the Order API Lambda and its role; set `ORDERS_TABLE`, `PRODUCTS_TABLE`, `QUEUE_URL`.
+4. Create the Order Worker Lambda and its role; add the SQS trigger (batch size 1).
+5. Create the HTTP API with the routes above; in **CORS**, allow `https://bingu2002.github.io` and `http://localhost:5173`.
+
+**Frontend** (GitHub Pages, automatic):
+
+1. **Settings → Pages → Source:** GitHub Actions.
+2. **Settings → Secrets and variables → Actions → Variables:** add `VITE_API_URL` = the API's invoke URL.
+3. Push to `main`. `deploy.yml` builds and publishes the site.
+
+---
+
+## 🧪 Testing
+
+| Level | What | How |
+|---|---|---|
+| Unit | Validation, totals, responses, worker rules (29 tests) | `node --test` in each backend folder |
+| End-to-end | Real orders through API → queue → worker → database | `node scripts/smoke-test.mjs` |
+| Load | Many orders at once, timed | `node scripts/send-orders.mjs 20 <api-url>` |
+| Automated | All of the above on every push | GitHub Actions (`ci.yml`) |
+
+| Scenario | Expected behaviour |
+|---|---|
+| Valid order | `202`; the worker later sets the final status |
+| Missing name or items | `400`; no queue message |
+| Invalid quantity (0, negative, more than 10) | `400` with a clear message |
+| Insufficient stock | Worker sets `REJECTED` with a reason |
+| Payment declined | Worker sets `REJECTED` |
+| Worker error | Message retried after the visibility timeout |
+| Repeated worker failure | Message lands in the DLQ |
+| Duplicate message | No duplicate status change |
+| Unknown `orderId` | `404` |
+
+---
+
+## 💰 Cost
+
+Designed to run for **free**:
+
+- **AWS:** only serverless services (Lambda, SQS, DynamoDB, API Gateway) at demo traffic. No EC2, NAT Gateway, load balancers, RDS or EKS. Recommended: API Gateway throttling and an AWS budget alert to guard against surprises.
+- **Docker, moto, minikube:** free, and run on a laptop.
+- **GitHub Actions + GitHub Pages:** free tiers.
+
+---
+
+## 🧭 Limitations and next steps
+
+**Known limitations**
+
+- Payment and inventory are **simulated**; there's no real payment provider, and stock isn't decremented.
+- The operator order list uses a **table scan** (latest 20), which is fine only at small scale.
+- Single region, no user accounts or authentication.
+
+**Future improvements**
+
+- 🔎 A customer-based index (GSI) instead of scans
+- 📧 SNS email notifications when an order is confirmed or rejected
+- 📦 Transactional outbox pattern to close the dual-write gap completely
+- 🧱 Infrastructure as code (AWS SAM or CDK) for one-command deployment
+- 📈 Autoscaling the Kubernetes worker on queue length (KEDA)
+- 🔐 Authentication for the operator views
+
+---
+
+<p align="center">Built by <b>Bingusari Dissanayaka</b> · AWS · Docker · Kubernetes · React</p>
