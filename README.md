@@ -1,181 +1,161 @@
-# Cloud-Based Order Processing & Tracking System
+# Cloud-Based Order Processing and Tracking System
 
-A serverless, event-driven order system built on AWS. An API accepts an order, stores it, places it on a queue, and a background worker processes it and updates its status.
+## About the Project
 
-> **Status:** In progress. Local logic (validation, totals, worker rules) first, then AWS deployment.
+This project is a web-based order management system. Customers can create orders, follow the order progress, and download a PDF receipt after the order has been completed. An operator can also view and manage orders from the dashboard.
 
-## Problem Statement
+The system uses a React frontend and a Node.js backend. It is designed around AWS services such as Lambda, DynamoDB, and SQS. Docker Compose and a local AWS simulator (Moto) are included so the project can also be run on a computer without deploying it to AWS.
 
-Accept customer orders quickly, record them reliably, process them asynchronously, track their lifecycle, and handle temporary failures without losing visibility of any order.
+## Main Features
 
-## Architecture
+- Create an order with a customer name and one or more products.
+- Choose a simulated payment result (approved or declined).
+- View the order status as it moves through the system.
+- See order totals, status information, and recent activity.
+- Search and filter the order list.
+- View orders on an operator pipeline board.
+- Download a PDF receipt when an order reaches a final status (Confirmed or Rejected).
+- Demonstrate processing failures, retries, and the dead-letter queue.
 
-```
-React app
-   |
-   v
-API Gateway (HTTP API)
-   |
-   v
-Lambda: Order API ----> DynamoDB (Orders)
-   |
-   v
-SQS: OrderProcessingQueue ----(5 failed receives)----> SQS: OrderProcessingDLQ
-   |
-   v
-Lambda: Order Worker ----> DynamoDB (update status)
+> **Note:** Payments and stock checks are simulated. This project does not charge a real payment card or connect to a real payment provider.
 
-CloudWatch collects logs and metrics from both Lambdas.
-```
+## Dashboard Tabs
 
-**Request path (synchronous):** validate input, calculate the total on the server, save the order as `RECEIVED`, send a message to SQS, return `202 Accepted`.
+The frontend has four main tabs:
 
-**Background path (asynchronous):** the worker receives the message, claims the order, checks simulated stock and payment, then sets `CONFIRMED` or `REJECTED`.
+1. **Overview** – Shows order statistics, a status summary, recent activity, and a short list of orders.
+2. **Order desk** – Allows the user to create an order and follow its progress. The order details and receipt are shown here.
+3. **Pipeline board** – Shows orders as they move through the processing stages for the operator.
+4. **All orders** – Displays the order list, with options to search and filter orders.
 
-## AWS Services
+## How Order Processing Works
 
-| Service | Role |
+1. A customer creates an order in the React frontend.
+2. The Order API checks the customer details, products, and quantities.
+3. The API calculates the total using the product prices stored on the server.
+4. The order is saved in the DynamoDB `Orders` table with the status `RECEIVED`.
+5. A message containing the order ID is sent to the SQS processing queue.
+6. The Order Worker reads the message and changes the order status to `PROCESSING`.
+7. The worker checks product stock and the simulated payment result.
+8. The order is updated to `CONFIRMED` or `REJECTED`.
+9. The frontend displays the final result and enables the PDF receipt download.
+
+If processing fails, the queue retries the message. After five failed attempts, the message is moved to the dead-letter queue (DLQ) for inspection.
+
+## Technologies Used
+
+| Technology | Purpose |
 |---|---|
-| API Gateway (HTTP API) | Public HTTPS endpoints |
-| Lambda | Order API and Order Worker (Node.js) |
-| DynamoDB | `Orders` and `Products` tables |
-| SQS | Main queue and dead-letter queue |
-| IAM | One least-privilege role per Lambda |
-| CloudWatch | Logs, metrics, optional alarm |
+| React | Builds the user interface |
+| Vite | Runs and builds the frontend |
+| Node.js | Runs the backend services |
+| AWS Lambda | Runs the Order API and Order Worker in AWS |
+| Amazon DynamoDB | Stores orders and product information |
+| Amazon SQS | Sends orders to the background worker |
+| Amazon CloudWatch | Collects AWS logs and metrics |
+| Docker Compose | Starts the project services locally |
+| Moto | Provides local versions of AWS services for testing |
+| jsPDF | Creates downloadable PDF receipts |
 
-## Order Lifecycle
+## Order Statuses
 
 | Status | Meaning |
 |---|---|
-| `RECEIVED` | Accepted and stored by the API |
-| `PROCESSING` | Worker has claimed the order |
-| `CONFIRMED` | Simulated stock and payment checks passed |
-| `REJECTED` | Insufficient stock or simulated payment declined |
-| `FAILED` | Processing failed after retries (see the DLQ) |
+| `RECEIVED` | The API accepted and saved the order. |
+| `PROCESSING` | The worker is checking the order. |
+| `CONFIRMED` | Stock is available and the simulated payment is approved. |
+| `REJECTED` | Stock is insufficient or the simulated payment is declined. |
+| `FAILED` | Order processing failed. |
+| `FAILED_TO_QUEUE` | The order was saved, but the API could not send it to the queue. |
 
-## API Endpoints
+## Run the Project Locally
 
-| Method and path | Purpose | Result |
-|---|---|---|
-| `POST /orders` | Create an order and queue it | `202` with `orderId` |
-| `GET /orders/{orderId}` | Get one order | `200`, or `404` if unknown |
-| `GET /orders` | List recent orders (admin view) | `200` |
-| `GET /health` | Availability check | `200` |
+### Requirements
 
-**Example request**
+- Docker Desktop (or Docker Engine) with Docker Compose
+- Git (optional, if you are cloning the project)
 
-```json
-{
-  "customerName": "Sample Customer",
-  "items": [{ "productId": "P100", "quantity": 2 }],
-  "paymentMode": "SIMULATED_APPROVED"
-}
+### Start the application
+
+1. Open a terminal in the main `order-system` project folder (the folder containing `docker-compose.yml`).
+2. Run:
+
+   ```bash
+   docker compose up --build
+   ```
+
+3. Wait for the services to start.
+4. Open the frontend in your browser:
+
+   **http://localhost:5173**
+
+The local API is available at `http://localhost:3000`, and its health endpoint is `http://localhost:3000/health`. The local Moto AWS simulator uses port `5000`.
+
+### Stop the application
+
+Press `Ctrl + C` in the terminal, then run:
+
+```bash
+docker compose down
 ```
 
-**Example response**
+The local data is removed when the containers are taken down. Orders created during a local run are for testing and demonstration.
 
-```json
-{
-  "orderId": "<generated id>",
-  "status": "RECEIVED",
-  "message": "Order accepted for processing."
-}
+## Run Tests
+
+The backend contains Node.js tests for order validation, total calculation, API responses, and worker rules.
+
+To run the Order API tests:
+
+```bash
+cd backend/order-api
+npm test
 ```
 
-The server calculates the total from its own product prices. A total sent by the browser is ignored.
+To run the Order Worker tests:
 
-## Reliability Decisions
-
-- **Retries and DLQ:** a message that fails 5 times moves to `OrderProcessingDLQ` for inspection.
-- **Visibility timeout:** at least 6 times the worker Lambda timeout.
-- **Idempotency:** SQS delivers at least once, so the worker claims an order with a conditional DynamoDB update (`RECEIVED` to `PROCESSING`). A duplicate message finds the order already claimed and does nothing.
-- **Dual-write gap:** if the DynamoDB write succeeds but the SQS send fails, the order is marked as failed to queue and can be retried.
+```bash
+cd backend/order-worker
+npm test
+```
 
 ## Project Structure
 
-```
+```text
 order-system/
-  frontend/              React + Vite app
-  backend/
-    order-api/           Create and retrieve orders
-    order-worker/        SQS-triggered processing
-  tests/
-  docs/
-  README.md
-  learning-log.md
+├── backend/
+│   ├── order-api/       # Creates and retrieves orders
+│   └── order-worker/    # Processes orders from the queue
+├── frontend/            # React dashboard and PDF receipt feature
+├── infra/               # Local AWS resource setup
+├── k8s/                 # Kubernetes configuration files
+├── scripts/             # Helper and test scripts
+├── docker-compose.yml   # Starts the local application
+├── learning-log.md      # Project learning notes
+└── README.md            # Project documentation
 ```
 
-## Run Locally
+## API Endpoints
 
-**Requirements:** Node.js LTS, Git, AWS CLI v2 (for deployment only).
-
-```bash
-# Backend logic tests
-cd backend/order-api
-node --test
-
-# Frontend
-cd frontend
-npm install
-npm run dev
-```
-
-## Configuration
-
-Names only. Never commit values.
-
-| Variable | Used by | Purpose |
+| Method | Endpoint | Description |
 |---|---|---|
-| `ORDERS_TABLE` | Order API, Worker | DynamoDB orders table name |
-| `PRODUCTS_TABLE` | Order API, Worker | DynamoDB products table name |
-| `QUEUE_URL` | Order API | SQS queue URL |
-| `VITE_API_URL` | Frontend | API Gateway base URL |
+| `POST` | `/orders` | Creates and queues a new order |
+| `GET` | `/orders` | Returns a list of recent orders |
+| `GET` | `/orders/{orderId}` | Returns details of one order |
+| `GET` | `/health` | Checks whether the API is running |
 
-## Security
+## Important Notes
 
-- Each Lambda has its own execution role with only the permissions it needs (specific table and queue ARNs).
-- No AWS keys in source code, the frontend, or this repository. Local credentials live in the AWS CLI profile outside the repo.
-- Logs contain order IDs and status changes, not secrets or unnecessary personal data.
+- The order total is calculated by the backend. A total entered or changed in the browser is not trusted.
+- The PDF receipt download becomes available only after the order has a final status (`CONFIRMED` or `REJECTED`).
+- The payment and inventory checks are examples for demonstration, not real transactions.
+- The local setup uses simulated AWS services. It does not deploy resources to an AWS account.
+- Do not add real AWS access keys or other secret values to the source code or repository.
 
-## Deploy to AWS
+## Possible Future Improvements
 
-1. Create the `Orders` and `Products` DynamoDB tables.
-2. Create the DLQ, then the main queue with the DLQ attached (max receives = 5).
-3. Create the Order API Lambda and its role; set environment variables.
-4. Create the Order Worker Lambda and its role; add the SQS trigger (batch size 1).
-5. Create the HTTP API with the routes above and enable CORS.
-6. Set `VITE_API_URL` in the frontend and run it.
-
-_Deployment details and screenshots to be added once built._
-
-## Test Scenarios
-
-| Test | Expected behaviour |
-|---|---|
-| Valid order | `202`; worker later sets the final status |
-| Missing name or items | `400`; no queue message |
-| Invalid quantity (0, negative, too large) | `400` with a clear message |
-| Insufficient stock | Worker sets `REJECTED` with a reason |
-| Payment declined | Worker sets `REJECTED` |
-| Worker error | Message retried after the visibility timeout |
-| Repeated worker failure | Message lands in the DLQ |
-| Duplicate message | No duplicate status change |
-| Unknown `orderId` | `404` |
-
-## Cost Notes
-
-Built on the AWS Free account plan using a small number of test orders. No EC2, NAT Gateway, load balancers, or RDS. Resources are deleted after the demo.
-
-## Known Limitations
-
-- Payment and inventory are simulated; no real payment provider.
-- Admin order list uses a table scan, which is fine only at small scale.
-- Single region, single table, no user accounts.
-
-## Future Improvements
-
-- Customer-based index instead of scans
-- SNS email notifications
-- Transactional outbox pattern to close the dual-write gap
-- AWS SAM template for repeatable deployment
-- CI checks with GitHub Actions
+- Add customer accounts and order history.
+- Send email or SMS updates when an order status changes.
+- Connect a real payment provider in a secure way.
+- Improve order searching for larger amounts of data.
+- Add automated deployment and monitoring features.
