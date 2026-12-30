@@ -1,0 +1,58 @@
+# CD = Continuous Deployment.
+# Every push to main builds the React frontend and publishes it on
+# GitHub Pages at https://<your-user>.github.io/order-system/
+# The backend is not touched: it stays on AWS (API Gateway + Lambda).
+name: Deploy frontend
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: # adds a "Run workflow" button in the Actions tab
+
+# Permissions GitHub Pages needs to publish the site
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# Only one deployment at a time; a newer push replaces an older one
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build the frontend
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run build
+        env:
+          # Your AWS API address, saved as a repository variable
+          # (Settings -> Secrets and variables -> Actions -> Variables)
+          VITE_API_URL: ${{ vars.VITE_API_URL }}
+          # The site lives under /order-system/ on GitHub Pages
+          VITE_BASE: /${{ github.event.repository.name }}/
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: frontend/dist
+
+  deploy:
+    name: Publish to GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
