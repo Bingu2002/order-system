@@ -1,0 +1,74 @@
+# CI = Continuous Integration.
+# Every push and pull request runs these checks on GitHub's computers.
+# You see a green tick (all passed) or a red cross (something broke)
+# next to each commit.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  # 1. Unit tests for both Lambda functions
+  backend-tests:
+    name: Backend unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Order API tests
+        working-directory: backend/order-api
+        run: node --test
+      - name: Order Worker tests
+        working-directory: backend/order-worker
+        run: node --test
+
+  # 2. The React app must pass lint and build
+  frontend:
+    name: Frontend lint + build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+        env:
+          VITE_API_URL: /api
+
+  # 3. Build all Docker images, start the whole system, and test it end to end.
+  #    Only runs if the two jobs above passed.
+  integration:
+    name: Docker end-to-end test
+    runs-on: ubuntu-latest
+    needs: [backend-tests, frontend]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build images and start the stack
+        run: docker compose up -d --build
+
+      # Goes through the frontend container (nginx) at /api,
+      # so it tests every container at once
+      - name: Smoke test
+        run: node scripts/smoke-test.mjs http://localhost:5173/api
+
+      - name: Show container logs (only if something failed)
+        if: failure()
+        run: docker compose logs
+
+      - name: Stop the stack
+        if: always()
+        run: docker compose down
