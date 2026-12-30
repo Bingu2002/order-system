@@ -1,0 +1,76 @@
+# Runs the whole order system on your laptop:
+#   aws-local    fake AWS (DynamoDB + SQS) using moto
+#   setup        creates the tables, queues and products, then exits
+#   order-api    your Order API Lambda code behind a small web server
+#   order-worker your Order Worker Lambda code reading the queue
+#   frontend     the React dashboard, served by nginx
+#
+# Start:  docker compose up --build
+# Open:   http://localhost:5173
+# Stop:   docker compose down        (all local data is wiped)
+
+name: order-system
+
+# Settings shared by every service that talks to the fake AWS.
+# The keys are fake on purpose: moto accepts any value.
+x-aws-env: &aws-env
+  AWS_ENDPOINT_URL: http://aws-local:5000
+  AWS_REGION: ap-southeast-2
+  AWS_DEFAULT_REGION: ap-southeast-2
+  AWS_ACCESS_KEY_ID: test
+  AWS_SECRET_ACCESS_KEY: test
+
+# Settings shared by the API and the worker (same names as on Lambda)
+x-app-env: &app-env
+  ORDERS_TABLE: Orders
+  PRODUCTS_TABLE: Products
+  QUEUE_URL: http://aws-local:5000/123456789012/OrderProcessingQueue
+
+services:
+  aws-local:
+    image: motoserver/moto:5.2.4
+    ports:
+      - "5000:5000" # optional: lets you inspect it with the AWS CLI
+
+  setup:
+    build: ./infra
+    environment:
+      <<: *aws-env
+    depends_on:
+      - aws-local
+    restart: "no" # run once, then stop
+
+  order-api:
+    build: ./backend/order-api
+    environment:
+      <<: [*aws-env, *app-env]
+      PORT: "3000"
+    ports:
+      - "3000:3000" # optional: call the API directly, e.g. /health
+    depends_on:
+      setup:
+        condition: service_completed_successfully # wait for tables + queues
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  order-worker:
+    build: ./backend/order-worker
+    environment:
+      <<: [*aws-env, *app-env]
+      # Optional switches, e.g.  FORCE_FAIL=true docker compose up
+      FORCE_FAIL: ${FORCE_FAIL:-false} # test retries + dead-letter queue
+      PROCESSING_DELAY_MS: ${PROCESSING_DELAY_MS:-0} # slow down for demos
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "5173:80" # open http://localhost:5173
+    depends_on:
+      order-api:
+        condition: service_healthy
