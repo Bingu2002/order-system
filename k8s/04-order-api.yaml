@@ -1,0 +1,74 @@
+# Order API: 2 copies behind one Service, so one can fail without downtime.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: order-api
+  namespace: order-system
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: order-api
+  template:
+    metadata:
+      labels:
+        app: order-api
+    spec:
+      # Runs BEFORE the main container: waits until the queue exists
+      initContainers:
+        - name: wait-for-aws
+          image: order-setup:local
+          imagePullPolicy: Never
+          command:
+            - sh
+            - -c
+            - until aws --endpoint-url "$AWS_ENDPOINT_URL" sqs get-queue-url --queue-name OrderProcessingQueue > /dev/null 2>&1; do echo "waiting for queue"; sleep 2; done
+          envFrom:
+            - configMapRef:
+                name: order-config
+            - secretRef:
+                name: aws-credentials
+      containers:
+        - name: order-api
+          image: order-api:local
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 3000
+          envFrom:
+            - configMapRef:
+                name: order-config
+            - secretRef:
+                name: aws-credentials
+          # Readiness: only send traffic to this copy once /health answers
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 3000
+            periodSeconds: 5
+          # Liveness: restart this copy if /health stops answering
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 3000
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources: # how much CPU/memory it asks for, and its upper limit
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 192Mi
+---
+# One address for both copies: http://order-api:3000 (traffic is shared)
+apiVersion: v1
+kind: Service
+metadata:
+  name: order-api
+  namespace: order-system
+spec:
+  selector:
+    app: order-api
+  ports:
+    - port: 3000
+      targetPort: 3000

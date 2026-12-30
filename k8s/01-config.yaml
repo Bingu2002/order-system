@@ -1,0 +1,26 @@
+# ConfigMap = normal settings, shared by the containers.
+# Same names as the Lambda environment variables on AWS.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: order-config
+  namespace: order-system
+data:
+  AWS_ENDPOINT_URL: http://aws-local:5000 # the fake AWS service below
+  AWS_REGION: ap-southeast-2
+  AWS_DEFAULT_REGION: ap-southeast-2
+  ORDERS_TABLE: Orders
+  PRODUCTS_TABLE: Products
+  QUEUE_URL: http://aws-local:5000/123456789012/OrderProcessingQueue
+---
+# Secret = sensitive settings (passwords, keys). Kept separate from the
+# ConfigMap so access can be restricted. These keys are fake: moto accepts anything.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: aws-credentials
+  namespace: order-system
+type: Opaque
+stringData:
+  AWS_ACCESS_KEY_ID: test
+  AWS_SECRET_ACCESS_KEY: test

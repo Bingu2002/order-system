@@ -1,0 +1,21 @@
+# Job = run a container once until it succeeds, then stop.
+# Creates the tables, queues and products in the fake AWS.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: aws-setup
+  namespace: order-system
+spec:
+  backoffLimit: 6 # retry up to 6 times if it fails
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: setup
+          image: order-setup:local
+          imagePullPolicy: Never # use the image you built inside minikube
+          envFrom:
+            - configMapRef:
+                name: order-config
+            - secretRef:
+                name: aws-credentials

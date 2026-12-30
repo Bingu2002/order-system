@@ -1,0 +1,39 @@
+# Fake AWS (DynamoDB + SQS) using moto.
+# Deployment = "keep 1 copy of this container running".
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: aws-local
+  namespace: order-system
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: aws-local
+  template:
+    metadata:
+      labels:
+        app: aws-local
+    spec:
+      containers:
+        - name: moto
+          image: motoserver/moto:5.2.4
+          ports:
+            - containerPort: 5000
+          readinessProbe: # "ready" once the port accepts connections
+            tcpSocket:
+              port: 5000
+            periodSeconds: 3
+---
+# Service = a fixed name + address for the pods above: http://aws-local:5000
+apiVersion: v1
+kind: Service
+metadata:
+  name: aws-local
+  namespace: order-system
+spec:
+  selector:
+    app: aws-local
+  ports:
+    - port: 5000
+      targetPort: 5000

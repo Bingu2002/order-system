@@ -3,7 +3,5 @@ node_modules
 function.zip
 *.test.js
 *.json.bak
-Dockerfile*
-.dockerignore
 bad.json
 order.json

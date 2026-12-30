@@ -1,0 +1,52 @@
+# Order Worker: reads the queue. Scale it up and the copies share the work:
+#   kubectl scale deployment order-worker -n order-system --replicas=3
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: order-worker
+  namespace: order-system
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: order-worker
+  template:
+    metadata:
+      labels:
+        app: order-worker
+    spec:
+      initContainers:
+        - name: wait-for-aws
+          image: order-setup:local
+          imagePullPolicy: Never
+          command:
+            - sh
+            - -c
+            - until aws --endpoint-url "$AWS_ENDPOINT_URL" sqs get-queue-url --queue-name OrderProcessingQueue > /dev/null 2>&1; do echo "waiting for queue"; sleep 2; done
+          envFrom:
+            - configMapRef:
+                name: order-config
+            - secretRef:
+                name: aws-credentials
+      containers:
+        - name: order-worker
+          image: order-worker:local
+          imagePullPolicy: Never
+          envFrom:
+            - configMapRef:
+                name: order-config
+            - secretRef:
+                name: aws-credentials
+          env:
+            # 1 second per order, so the scaling demo is easy to see.
+            # Set to "0" for full speed.
+            - name: PROCESSING_DELAY_MS
+              value: "1000"
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 192Mi
+              
